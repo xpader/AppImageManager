@@ -1,0 +1,82 @@
+# AGENTS.md
+
+给在本仓库工作的 AI 编码代理的指南。
+
+## 项目概述
+
+AppImageManager：基于 [MyGo](https://github.com/egoist/mygo) 原生 UI 的 Linux AppImage 管理器（纯 Go、无 cgo、无 WebView）。
+
+核心承诺：**拖入即装好**（复制到安装目录、图标入主题、生成启动器），**卸载即清干净**（按 registry 精确反向删除）。目标桌面环境：Cinnamon/X11（中文 locale，桌面目录为 `~/桌面`）。
+
+## 常用命令
+
+```sh
+export PATH=$HOME/.local/go/bin:$HOME/go/bin:$PATH   # 本机 Go 安装位置
+
+go run .                        # 运行
+go tool mygo dev                # 开发模式（热重载）
+CGO_ENABLED=0 go test ./... -count=1   # 全量测试（必须全绿才能交付）
+go tool mygo vet .              # MyGo UI 静态检查（信号误用等）
+gofmt -w .                      # 格式化
+
+# 真实 AppImage 端到端（复制 → 安装 → 卸载，全部在临时目录）
+AIM_E2E_APPIMAGE=~/Apps/LocalSend/LocalSend-1.19.0-linux-x86-64.AppImage \
+  go test ./internal/manager/ -run E2E -v
+
+# GUI 自动化驱动（真实窗口）
+go build -tags e2e -o /tmp/appimagemanager-e2e .
+MYGO_AUTOMATION=/tmp/aim.sock /tmp/appimagemanager-e2e &
+go install github.com/egoist/mygo/plugins/automation/cmd/mygo-automation
+mygo-automation open --socket /tmp/aim.sock && mygo-automation snapshot
+```
+
+改 UI 前先读 MyGo 自带代理指南：`go tool mygo skills`（`maintenance` / `automation`）。
+
+## 架构
+
+```
+main.go / model.go / view.go / icons.go   UI 层：信号驱动视图 + 命令编排
+internal/xdg/        XDG 目录（DesktopDir 解析 ~/.config/user-dirs.dirs）
+internal/config/     设置（~/.config/appimagemanager/config.json）
+internal/appimage/   检测/定向提取/内嵌 .desktop 解析/图标收集
+internal/desktop/    .desktop 生成、hicolor 图标安装、缓存刷新
+internal/registry/   已装清单（~/.local/share/appimagemanager/registry.json）
+internal/manager/    Prepare/Commit 安装流水线、卸载、扫描、启动、迁移
+```
+
+数据流：拖入/选择/扫描 → `Installer.Prepare`（只提取元数据，不动文件）→ 确认框 → `Commit`（复制/归位 + 图标 + 启动器 + registry）→ 删除原文件询问 → `refreshRows`。
+
+manager 包不 import UI；进度通过 `ProgressFunc` 回调。测试通过注入 `ExtractFn` / `Running` 替换真实提取与进程检测。
+
+## 不可破坏的设计决策
+
+1. **严禁向 `~/.local/share/icons/hicolor/` 写 `index.theme`**。用户级目录与系统级 hicolor 主题按名称合并，用户侧 index.theme 会遮蔽系统主题声明，导致全系统托盘/任务栏图标失效（本项目发生过真实事故）。`gtk-update-icon-cache` 只在 index.theme 已存在时运行。
+2. `Icon=<id>` 无扩展名，图标按多尺寸装入 hicolor；**大于 256px 的图标必须同时复制一份到 256x256 槽位**（部分系统主题不声明更大目录）。
+3. **安装语义**：源文件在安装目录外 → 复制、保留原件、装完询问是否删除（`Pending.SourceKept`）；源文件在安装目录内 → 移动归位，无"原件"概念、不询问。已在规范子目录 `~/Apps/<Name>/` 的文件原地采纳。
+4. 目录名 = `SanitizeDirName(Name)`；启动器 ID = `SanitizeID(Name)`，冲突加 `-2` 后缀；同 ID 再安装视为更新（保留目录、清理旧受管文件）。
+5. **显示名一律走 `displayName()`**：中文 locale（`LC_ALL`/`LC_MESSAGES`/`LANG` 以 zh 开头）用 `Name[zh_CN]`，与桌面快捷方式的取舍一致；搜索需同时匹配中英文名。
+6. **桌面目录必须用 `xdg.DesktopDir()`**（解析 user-dirs.dirs，中文系统是 `~/桌面`），禁止硬编码 `~/Desktop`。
+7. 启动顺序不可变：`refreshRows()`（先渲染 registry 已知内容）→ `EnsureLayout`（迁移根目录安装 + 修复错误位置的启动器）→ `ScanNew` 自动导入。
+8. 提取一律用 AppImage 自带 `--appimage-extract` **定向**拉取（`.DirIcon`、悬空符号链接目标、`*.desktop`、图标），不得整包解压；临时目录用完必须清理。
+
+## MyGo UI 易错点
+
+- 视图/组件函数只运行一次；可变状态放 `ui.Signal`；条件与循环结构用 `ui.Show` / `ui.For` / `ui.Dynamic`，不用裸 `if`/`for`。
+- 信号只能在主线程写（事件 handler 或 `c.Post` 的回调）。goroutine 里先取 `c := ui.Current()` 再 `c.Post`；`m.ctx` 在 view 里赋值，测试/启动前为 nil，`post`/`toast` 需判空。
+- Effect 体内**只读不写**；要依据信号变化写状态，用 `ui.Watch(compute, apply)`。
+- handler 内一次性读状态用 `Peek`；绑定/属性函数内用 `Get` 建立追踪。读错位置 `mygo vet` 会报。
+- 长列表用 `ui.List`（虚拟化）；行内可变字段放独立 signal。
+- 依赖 `mygo v1.0.0-beta.14`（beta，API 会变）：升级前跑 `go tool mygo migrate-ui`。
+
+## 测试约定
+
+- 一切触碰文件系统的测试必须 `t.TempDir()` + `t.Setenv` 隔离 `HOME` / `XDG_DATA_HOME` / `XDG_CONFIG_HOME` / `XDG_DESKTOP_DIR`（`HOME` 必须设，否则 `$HOME` 展开会逃逸到真实用户目录），**绝不读写真实用户目录**。
+- UI 测试模式：`ui.NewTester(view, w, h)` + `settle()` 泵帧等待后台安装（见 `main_test.go`）；断言前先 `tt.Frame()`。
+- 中文 locale 相关测试固定 `t.Setenv("LANG", "C")` 保证断言确定性。
+- 改行为先改/加测试；提交前：`gofmt -l .` 无输出、全量测试绿、`go tool mygo vet .` 静默。
+
+## 环境备注
+
+- `GOPROXY=https://goproxy.cn,direct`（proxy.golang.org 在本机不可达）
+- git 未安装；网络代理仅 goproxy.cn 与 dl.google.com 可用
+- 系统细节：Linux Mint 27 / Cinnamon / X11，中文用户目录（`~/桌面`、`~/下载`）
