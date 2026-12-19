@@ -40,8 +40,9 @@ go tool mygo dev
 # 直接运行
 go run .
 
-# 构建发布包
-go tool mygo build
+# 构建发布包（AppImage）
+./scripts/build-appimage.sh        # 产物: build/linux-amd64/AppImageManager-<版本>-<架构>.AppImage
+                                   # 需 squashfs-tools；GitHub 不可达时设 AIM_PROXY=http://127.0.0.1:7890
 ```
 
 测试：

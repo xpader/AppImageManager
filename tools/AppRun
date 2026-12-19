@@ -1,0 +1,4 @@
+#!/bin/sh
+# AppRun: 定位 AppImage 内的应用可执行文件并以原参数启动。
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "${HERE}/appimagemanager" "$@"

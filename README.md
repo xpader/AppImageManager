@@ -40,8 +40,9 @@ go tool mygo dev
 # Run directly
 go run .
 
-# Build a release package
-go tool mygo build
+# Build a release package (AppImage)
+./scripts/build-appimage.sh        # output: build/linux-amd64/AppImageManager-<version>-<arch>.AppImage
+                                   # requires squashfs-tools; set AIM_PROXY=http://127.0.0.1:7890 when GitHub is unreachable
 ```
 
 Tests:
