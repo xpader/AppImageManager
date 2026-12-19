@@ -1,3 +1,6 @@
 /build/
 /.mygo/
 mygo_windows_*.syso
+
+# stray build artifact of `go build ./tools/genicon`
+/genicon
