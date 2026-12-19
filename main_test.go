@@ -113,7 +113,7 @@ func TestInstallThroughDropFlow(t *testing.T) {
 
 	// Confirm: the app installs and keeps the original; the delete
 	// question appears.
-	if err := tt.Click("安装"); err != nil {
+	if err := tt.Click("确认安装"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt, m)
@@ -170,7 +170,7 @@ func TestDropInstallThenDeleteOriginal(t *testing.T) {
 	src := m.writeDrop(t, "Demo-1.0.0.AppImage")
 	m.installFiles([]string{src})
 	settle(tt, m)
-	if err := tt.Click("安装"); err != nil {
+	if err := tt.Click("确认安装"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt, m)
@@ -227,7 +227,7 @@ func TestDeleteDialogFlow(t *testing.T) {
 	src := m.writeDrop(t, "Demo-1.0.0.AppImage")
 	m.installFiles([]string{src})
 	settle(tt, m)
-	if err := tt.Click("安装"); err != nil {
+	if err := tt.Click("确认安装"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt, m)
@@ -307,7 +307,7 @@ func TestStartupShowsInstalledApps(t *testing.T) {
 	src := m.writeDrop(t, "Demo-1.0.0.AppImage")
 	m.installFiles([]string{src})
 	settle(tt, m)
-	if err := tt.Click("安装"); err != nil {
+	if err := tt.Click("确认安装"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt, m)
@@ -333,7 +333,96 @@ func TestStartupShowsInstalledApps(t *testing.T) {
 	}
 }
 
-func TestScanImport(t *testing.T) {
+func TestScanShowsForeignWithoutProcessing(t *testing.T) {
+	m := testGUI(t)
+	tt := ui.NewTester(m.view, 680, 520)
+
+	// A foreign AppImage inside the install directory.
+	foreign := filepath.Join(m.cfg.InstallDir, "Foreign", "Foreign-1.0.AppImage")
+	if err := os.MkdirAll(filepath.Dir(foreign), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(foreign, []byte("payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Scanning only displays it.
+	m.scanImport()
+	settle(tt, m)
+	if len(m.apps.Peek()) != 1 || !m.apps.Peek()[0].foreign {
+		t.Fatalf("foreign row missing: %+v", m.apps.Peek())
+	}
+	if !tt.HasText("未托管") {
+		t.Errorf("badge missing, texts: %v", tt.Texts())
+	}
+
+	// Nothing was processed: file untouched, no registry entry, no
+	// install directory, no launchers or icons anywhere.
+	if _, err := os.Stat(foreign); err != nil {
+		t.Errorf("foreign file modified: %v", err)
+	}
+	if len(m.reg.List()) != 0 {
+		t.Error("registry should stay empty")
+	}
+	if _, err := os.Stat(filepath.Join(m.cfg.InstallDir, "Demo App")); !os.IsNotExist(err) {
+		t.Error("no install directory should be created")
+	}
+	xdgData := filepath.Join(filepath.Dir(m.cfg.InstallDir), "xdg", "data")
+	if _, err := os.Stat(filepath.Join(xdgData, "applications")); !os.IsNotExist(err) {
+		t.Error("no launchers should be written")
+	}
+
+	// Installing happens only through the explicit row action.
+	if err := tt.Click("安装"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt, m)
+	if !tt.HasText("卸载 Demo App？") && !tt.HasText("安装应用") {
+		t.Fatalf("confirm dialog missing, texts: %v", tt.Texts())
+	}
+	if err := tt.Click("确认安装"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt, m)
+	if err := tt.Click("保留"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt, m)
+
+	if len(m.apps.Peek()) != 1 || m.apps.Peek()[0].foreign {
+		t.Fatalf("row should now be managed: %+v", m.apps.Peek())
+	}
+}
+
+func TestStartupDoesNotProcessForeign(t *testing.T) {
+	m := testGUI(t)
+
+	// Foreign file present before launch.
+	foreign := filepath.Join(m.cfg.InstallDir, "Stray-2.0.AppImage")
+	if err := os.MkdirAll(m.cfg.InstallDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(foreign, []byte("payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tt := ui.NewTester(m.view, 680, 520)
+	settle(tt, m)
+
+	if len(m.apps.Peek()) != 1 || !m.apps.Peek()[0].foreign {
+		t.Fatalf("foreign file should be displayed only: %+v", m.apps.Peek())
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Error("startup must not move or modify the foreign file")
+	}
+	if len(m.reg.List()) != 0 {
+		t.Error("startup must not register foreign files")
+	}
+}
+
+func TestScanImportRedisplayOnly(t *testing.T) {
+	// After installs, an explicit scan re-displays foreign images without
+	// duplicating managed rows.
 	m := testGUI(t)
 	tt := ui.NewTester(m.view, 680, 520)
 
@@ -352,8 +441,12 @@ func TestScanImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(tt, m)
-	if len(m.apps.Peek()) != 1 {
-		t.Fatalf("scan should import the app, apps: %d", len(m.apps.Peek()))
+	if err := tt.Click("确认安装"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt, m)
+	if len(m.apps.Peek()) != 1 || m.apps.Peek()[0].foreign {
+		t.Fatalf("scan should import the app, apps: %+v", m.apps.Peek())
 	}
 	// The file is organized into its per-app subdirectory.
 	rec := m.apps.Peek()[0].rec
@@ -364,11 +457,10 @@ func TestScanImport(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(m.cfg.InstallDir, "Existing")); !os.IsNotExist(err) {
 		t.Error("emptied stray dir should be removed")
 	}
-	// A second scan finds nothing new and does not duplicate.
+	// A second scan finds nothing foreign and does not duplicate.
 	m.scanImport()
 	settle(tt, m)
 	if len(m.apps.Peek()) != 1 {
 		t.Errorf("duplicate import, apps: %d", len(m.apps.Peek()))
 	}
-
 }

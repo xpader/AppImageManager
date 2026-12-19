@@ -8,7 +8,6 @@ import (
 
 	"appimagemanager/internal/appimage"
 	"appimagemanager/internal/config"
-	"appimagemanager/internal/desktop"
 	"appimagemanager/internal/manager"
 	"appimagemanager/internal/registry"
 
@@ -16,10 +15,18 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// appRow is one list row: an installed app plus its decoded icon.
+// appRow is one list row: an app managed by AppImageManager (rec set) or
+// a foreign AppImage found in the install directory (foreign set) that is
+// display-only until the user explicitly installs it.
 type appRow struct {
-	rec    *registry.App
-	visual iconVisual
+	rec     *registry.App // managed app; nil for foreign images
+	path    string        // foreign image file path
+	dir     string        // foreign image's directory
+	name    string        // display name (foreign: filename heuristic)
+	version string
+	size    int64
+	foreign bool
+	visual  iconVisual
 }
 
 // appModel is the state the window shows, in signals, plus the services it
@@ -109,21 +116,34 @@ func (m *appModel) toast(msg string) {
 	}
 }
 
-// refreshRows rebuilds the list rows from the registry, reusing cached
-// icon decodings. Main thread only.
+// refreshRows rebuilds the list rows from the registry (managed apps,
+// with decoded icons) plus the install directory scan (foreign AppImages,
+// display-only, filename-derived metadata). Main thread only.
 func (m *appModel) refreshRows() {
 	recs := m.reg.List()
-	rows := make([]*appRow, len(recs))
-	for i, rec := range recs {
-		rows[i] = &appRow{rec: rec}
+	rows := make([]*appRow, 0, len(recs)+4)
+	for _, rec := range recs {
+		row := &appRow{rec: rec, name: rec.Name, dir: rec.Dir, size: rec.SizeBytes}
 		key := iconCacheKey(rec.IconFile)
 		if v, ok := m.iconCache[key]; ok {
-			rows[i].visual = v
-			continue
+			row.visual = v
+		} else {
+			v := decodeIcon(rec.IconFile)
+			m.iconCache[key] = v
+			row.visual = v
 		}
-		v := decodeIcon(rec.IconFile)
-		m.iconCache[key] = v
-		rows[i].visual = v
+		rows = append(rows, row)
+	}
+	for _, it := range manager.ScanNew(m.cfg.InstallDir, m.reg) {
+		name, version := appimage.SplitNameVersion(filepath.Base(it.Path))
+		rows = append(rows, &appRow{
+			foreign: true,
+			path:    it.Path,
+			dir:     filepath.Dir(it.Path),
+			name:    name,
+			version: version,
+			size:    it.Size,
+		})
 	}
 	m.apps.Set(rows)
 }
@@ -137,8 +157,13 @@ func (m *appModel) filtered() []*appRow {
 	}
 	var out []*appRow
 	for _, r := range rows {
-		hay := strings.ToLower(r.rec.Name + " " + r.rec.NameZhCN + " " + r.rec.ID + " " + r.rec.Dir)
-		if strings.Contains(hay, q) {
+		var hay string
+		if r.rec != nil {
+			hay = r.rec.Name + " " + r.rec.NameZhCN + " " + r.rec.ID + " " + r.rec.Dir
+		} else {
+			hay = r.name + " " + r.path
+		}
+		if strings.Contains(strings.ToLower(hay), q) {
 			out = append(out, r)
 		}
 	}
@@ -291,83 +316,32 @@ func (m *appModel) cancelPending() {
 	m.showNextPending()
 }
 
-// autoInstall installs without confirmation, for the startup scan.
-// autoInstall installs without confirmation dialogs (still one toast per
-// install), for imports the user explicitly requested. The desktop/icon
-// cache refresh runs once after the whole batch instead of per install —
-// a forced cache rebuild at startup makes desktops flicker.
-func (m *appModel) autoInstall(paths []string) {
-	if len(paths) == 0 {
-		return
-	}
-	prev := m.inst.CacheRefresher
-	m.inst.CacheRefresher = func() {}
-	c := m.ctx
-	go func() {
-		for _, p := range paths {
-			base := filepath.Base(p)
-			c.Post(func() { m.busy.Set("正在安装 " + base + "…") })
-			rec, err := m.inst.Install(p)
-			c.Post(func() {
-				m.busy.Set("")
-				if err != nil {
-					m.toast("安装失败：" + base + "\n" + err.Error())
-				} else {
-					m.refreshRows()
-					m.toast("已安装 " + rec.Name)
-				}
-			})
-		}
-		m.inst.CacheRefresher = prev
-		c.Post(func() {
-			m.busy.Set("")
-			m.refreshRows()
-			desktop.RefreshCaches()
-		})
-	}()
-}
-
-// scanImport imports AppImages already sitting in the install directory,
-// with a confirmation dialog per app (it is an explicit action).
+// scanImport re-scans the install directory and refreshes the list.
+// Foreign AppImages appear display-only with a badge; scanning never
+// installs or modifies anything.
 func (m *appModel) scanImport() {
-	items := manager.ScanNew(m.cfg.InstallDir, m.reg)
-	if len(items) == 0 {
-		m.toast("安装目录里没有发现新的 AppImage")
+	m.refreshRows()
+	foreign := len(manager.ScanNew(m.cfg.InstallDir, m.reg))
+	if foreign > 0 {
+		m.toast(fmt.Sprintf("发现 %d 个未托管的 AppImage（仅展示；拖入或点“安装”可纳入管理）", foreign))
 		return
 	}
-	paths := make([]string, len(items))
-	for i, it := range items {
-		paths[i] = it.Path
-	}
-	m.installFiles(paths)
+	m.toast("安装目录里没有未托管的 AppImage")
 }
 
-// startupScan migrates root-level installs into the per-app layout, then
-// reports unmanaged AppImages for import. It deliberately does not install
-// anything by itself: on a fresh system a first launch would otherwise
-// rewrite launchers, install icons and rebuild caches unprompted.
+// startupScan migrates installs made by AppImageManager itself into the
+// unified layout, then refreshes the list. Foreign AppImages are
+// display-only: nothing outside the registry is ever installed, modified
+// or processed at startup.
 func (m *appModel) startupScan() {
 	if moved, err := manager.EnsureLayout(m.cfg.InstallDir, m.reg); err == nil && len(moved) > 0 {
 		m.post(func() {
 			m.refreshRows()
 			m.toast(fmt.Sprintf("已将 %d 个应用整理到各自子目录", len(moved)))
 		})
-	}
-	items := manager.ScanNew(m.cfg.InstallDir, m.reg)
-	if len(items) == 0 {
 		return
 	}
-	paths := make([]string, len(items))
-	for i, it := range items {
-		paths[i] = it.Path
-	}
-	m.post(func() {
-		m.ctx.ToastAction(
-			fmt.Sprintf("发现 %d 个未管理的 AppImage", len(items)),
-			"导入",
-			func() { m.autoInstall(paths) },
-		)
-	})
+	m.post(func() { m.refreshRows() })
 }
 
 // requestDelete opens the uninstall confirmation for an app.
@@ -407,6 +381,27 @@ func (m *appModel) doDelete(rec *registry.App, deleteData bool) {
 }
 
 // launch starts the app detached from the manager.
+// launchForeign starts a foreign (unmanaged) AppImage directly. The file
+// is never modified.
+func (m *appModel) launchForeign(r *appRow) {
+	if err := manager.LaunchFile(r.path); err != nil {
+		m.toast("启动失败：" + err.Error())
+	}
+}
+
+// installForeign runs the explicit install flow (Prepare → confirm
+// dialog → Commit) for a foreign AppImage shown in the list.
+func (m *appModel) installForeign(r *appRow) {
+	m.installFiles([]string{r.path})
+}
+
+// revealForeign opens a foreign image's directory in the file manager.
+func (m *appModel) revealForeign(r *appRow) {
+	if m.ctx != nil {
+		m.ctx.OpenURL("file://" + r.dir)
+	}
+}
+
 func (m *appModel) launch(rec *registry.App) {
 	if err := manager.Launch(rec); err != nil {
 		m.toast("启动失败：" + err.Error())

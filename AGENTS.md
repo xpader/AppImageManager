@@ -53,22 +53,23 @@ internal/registry/   已装清单（~/.local/share/appimagemanager/registry.json
 internal/manager/    Prepare/Commit 安装流水线、卸载、扫描、启动、迁移
 ```
 
-数据流：拖入/选择/扫描 → `Installer.Prepare`（只提取元数据，不动文件）→ 确认框 → `Commit`（复制/归位 + 图标 + 启动器 + registry）→ 删除原文件询问 → `refreshRows`。
+数据流：拖入/点选/行内「安装」 → `Installer.Prepare`（只提取元数据，不动文件）→ 确认框 → `Commit`（复制/归位 + 图标 + 启动器 + registry）→ 删除原文件询问 → `refreshRows`。外来 AppImage 只经 `ScanNew` 扫描展示，永不进入安装流水线。
 
 manager 包不 import UI；进度通过 `ProgressFunc` 回调。测试通过注入 `ExtractFn` / `Running` 替换真实提取与进程检测。
 
 ## 不可破坏的设计决策
 
-1. **严禁向 `~/.local/share/icons/hicolor/` 写 `index.theme`**。用户级目录与系统级 hicolor 主题按名称合并，用户侧 index.theme 会遮蔽系统主题声明，导致全系统托盘/任务栏图标失效（本项目发生过真实事故）。`gtk-update-icon-cache` 只在 index.theme 已存在时运行。
+1. **严禁向 `~/.local/share/icons/hicolor/` 写 `index.theme`，严禁对其运行 `gtk-update-icon-cache`**。用户级目录与系统级 hicolor 主题按名称合并，用户侧 index.theme 会遮蔽系统主题声明，导致全系统托盘/任务栏图标失效（本项目发生过真实事故）；在存在该文件的系统上强制重建缓存（`-f`）会把"GTK 宽松目录扫描"切换为"严格按遮蔽声明查找"，同样引发大面积图标失效（其他系统上踩过）。用户图标目录 GTK 有 inotify 监视、装图标即生效，无需缓存工具；图标缓存只在系统目录由包管理器维护。`update-desktop-database` 仅作用于用户菜单目录，安全，保留。
 2. `Icon=<id>` 无扩展名，图标按多尺寸装入 hicolor；**大于 256px 的图标必须同时复制一份到 256x256 槽位**（部分系统主题不声明更大目录）。
 3. **安装语义**：源文件在安装目录外 → 复制、保留原件、装完询问是否删除（`Pending.SourceKept`）；源文件在安装目录内 → 移动归位，无"原件"概念、不询问。已在规范子目录 `~/Apps/<Name>/` 的文件原地采纳。
 4. 目录名 = `SanitizeDirName(Name)`；启动器 ID = `SanitizeID(Name)`，冲突加 `-2` 后缀；同 ID 再安装视为更新（保留目录、清理旧受管文件）。
 5. **显示名一律走 `displayName()`**：中文 locale（`LC_ALL`/`LC_MESSAGES`/`LANG` 以 zh 开头）用 `Name[zh_CN]`，与桌面快捷方式的取舍一致；搜索需同时匹配中英文名。
 6. **桌面目录必须用 `xdg.DesktopDir()`**（解析 user-dirs.dirs，中文系统是 `~/桌面`），禁止硬编码 `~/Desktop`。
-7. 启动顺序不可变：`refreshRows()`（先渲染 registry 已知内容）→ `EnsureLayout`（迁移根目录安装 + 修复错误位置的启动器）→ `ScanNew` 自动导入。
-8. 提取一律用 AppImage 自带 `--appimage-extract` **定向**拉取（`.DirIcon`、悬空符号链接目标、`*.desktop`、图标），不得整包解压；临时目录用完必须清理。
-9. **发行格式仅 AppImage**。`mygo.json` 设 `linux.formats: []`（mygo 的 tar.gz 仍会生成但不发布）。AppImage 由 `scripts/build-appimage.sh` 手动组装：**Type 2 = runtime 前缀 + squashfs 镜像直接拼接**，不用 `appimagetool`（continuous 版在本机会卡死在内部 poll、永远到不了 mksquashfs）。runtime 已 vendor 到 `tools/runtime-x86_64`，`tools/AppRun` 是 AppDir 启动脚本模板。
-10. **绘制 PNG 用 `image.NRGBA`（非预乘）**。`image.RGBA` 是预乘格式，把非预乘值写进去再经 PNG 编码"去预乘"会除出 >255 溢出 `uint8` 回绕成暗色（本项目踩过：白色 92% 透明度方块渲染成黑色）。应用图标渲染器在 `tools/genicon`（改配色/构图直接改它重新生成）。
+7. 启动顺序不可变：`refreshRows()`（渲染 registry 已知内容 + 安装目录扫描展示）→ `EnsureLayout`（**仅作用于已注册应用**：迁移布局 + 修复其启动器）。
+8. **外来（非本工具安装的）AppImage 只扫描展示**：列表中标「未托管」徽标，提供启动/打开目录/显式安装入口；**绝不静默安装、注册、移动或修改**。纳入管理的唯一途径是用户显式动作（拖入、点选文件、行内「安装」按钮）并经确认框确认。
+9. 提取一律用 AppImage 自带 `--appimage-extract` **定向**拉取（`.DirIcon`、悬空符号链接目标、`*.desktop`、图标），不得整包解压；临时目录用完必须清理。
+10. **发行格式仅 AppImage**。`mygo.json` 设 `linux.formats: []`（mygo 的 tar.gz 仍会生成但不发布）。AppImage 由 `scripts/build-appimage.sh` 手动组装：**Type 2 = runtime 前缀 + squashfs 镜像直接拼接**，不用 `appimagetool`（continuous 版在本机会卡死在内部 poll、永远到不了 mksquashfs）。runtime 已 vendor 到 `tools/runtime-x86_64`，`tools/AppRun` 是 AppDir 启动脚本模板。
+11. **绘制 PNG 用 `image.NRGBA`（非预乘）**。`image.RGBA` 是预乘格式，把非预乘值写进去再经 PNG 编码"去预乘"会除出 >255 溢出 `uint8` 回绕成暗色（本项目踩过：白色 92% 透明度方块渲染成黑色）。应用图标渲染器在 `tools/genicon`（改配色/构图直接改它重新生成）。
 
 ## MyGo UI 易错点
 

@@ -85,9 +85,9 @@ func (m *appModel) dropZone() {
 func (m *appModel) toolbar() {
 	ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))).Children(func() {
 		ui.SearchField(m.query).Placeholder("搜索应用").Label("搜索").Style(s.Grow(1))
-		ui.Button("").Label("扫描导入").Children(func() {
+		ui.Button("").Label("扫描").Children(func() {
 			ui.Icon(glyphRefresh)
-			ui.Text("扫描导入").Style(s.NoWrap(true))
+			ui.Text("扫描").Style(s.NoWrap(true))
 		}).OnClick(func() { m.scanImport() })
 		ui.Button("").Label("设置").Children(func() {
 			ui.Icon(glyphSettings)
@@ -108,17 +108,29 @@ func (m *appModel) list() {
 		},
 		func() {
 			ui.List(func() []*appRow { return m.filtered() },
-				func(r *appRow) string { return r.rec.ID },
+				func(r *appRow) string { return r.rowKey() },
 				func(r *appRow, _ ui.ListRow) { m.appRowView(r) },
-			).RowLabel(func(r *appRow) string { return r.rec.Name }).
-				OnActivate(func(r *appRow) { m.launch(r.rec) }).
+			).RowLabel(func(r *appRow) string { return r.rowLabel() }).
+				OnActivate(func(r *appRow) {
+					if r.foreign {
+						m.launchForeign(r)
+						return
+					}
+					m.launch(r.rec)
+				}).
 				Style(s.Grow(1))
 		})
 }
 
-// appRowView renders one installed app.
+// appRowView renders one list row: a managed app or a foreign,
+// display-only AppImage.
 func (m *appModel) appRowView(r *appRow) {
 	ui.Row().Style(rowStyle).Children(func() {
+		if r.foreign {
+			m.foreignRowView(r)
+			return
+		}
+
 		m.iconView(r, 36)
 
 		title := displayName(r.rec.Name, r.rec.NameZhCN)
@@ -144,6 +156,50 @@ func (m *appModel) appRowView(r *appRow) {
 	})
 }
 
+// foreignRowView renders an AppImage found in the install directory that
+// AppImageManager did not install: display-only, with an explicit install
+// button. Launching never modifies the file.
+func (m *appModel) foreignRowView(r *appRow) {
+	ui.Icon(glyphApp).Style(s.Width(36), s.Height(36), s.TextColor(s.Palette.TextMuted))
+
+	ui.Column().Style(s.Of(s.Grow(1), s.Gap(2))).Children(func() {
+		ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
+			ui.Text(r.name).Style(s.Of(s.NoWrap(true), s.MaxLines(1)))
+			ui.Badge("未托管")
+		})
+		ui.Text(r.path).Style(s.Of(mutedSmall, s.NoWrap(true), s.MaxLines(1)))
+	})
+
+	ui.Row().Style(s.Of(s.Gap(6), s.Align(s.Center))).Children(func() {
+		ui.PrimaryButton("安装").Style(smallButton).
+			OnClick(func() { m.installForeign(r) })
+		ui.Button("").Label("启动").Children(func() { ui.Icon(glyphPlay) }).
+			Style(smallButton).
+			OnClick(func() { m.launchForeign(r) })
+		ui.Button("").Label("目录").Children(func() { ui.Icon(glyphFolder) }).
+			Style(smallButton).
+			OnClick(func() { m.revealForeign(r) })
+	})
+}
+
+// rowKey is the ui.List identity: managed apps by id, foreign images by
+// file path (prefixed so a foreign row can never collide with a managed
+// one).
+func (r *appRow) rowKey() string {
+	if r.foreign {
+		return "foreign:" + r.path
+	}
+	return "app:" + r.rec.ID
+}
+
+// rowLabel is the accessibility label of a row.
+func (r *appRow) rowLabel() string {
+	if r.foreign {
+		return r.name + "（未托管）"
+	}
+	return displayName(r.rec.Name, r.rec.NameZhCN)
+}
+
 // iconView shows the app icon or the fallback glyph.
 func (m *appModel) iconView(r *appRow, size float32) {
 	switch {
@@ -166,7 +222,15 @@ func (m *appModel) statusBar() {
 			},
 			func() {
 				ui.Text(func() string {
-					return fmt.Sprintf("%d 个应用 · 安装目录：%s", len(m.apps.Get()), m.cfg.InstallDir)
+					managed, foreign := 0, 0
+					for _, r := range m.apps.Get() {
+						if r.foreign {
+							foreign++
+						} else {
+							managed++
+						}
+					}
+					return fmt.Sprintf("%d 个已托管 · %d 个未托管 · 安装目录：%s", managed, foreign, m.cfg.InstallDir)
 				}).Style(mutedSmall)
 			})
 	})
@@ -243,7 +307,7 @@ func (m *appModel) installConfirmDialog() {
 
 			ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Justify(s.End))).Children(func() {
 				ui.Button("取消").OnClick(func() { m.cancelPending() })
-				ui.PrimaryButton("安装").OnClick(func() { m.confirmPending(desktop.Peek()) })
+				ui.PrimaryButton("确认安装").OnClick(func() { m.confirmPending(desktop.Peek()) })
 			})
 		})
 	})

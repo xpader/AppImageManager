@@ -119,19 +119,14 @@ func sizeDirName(size int) string {
 	return fmt.Sprintf("%dx%d", best, best)
 }
 
-// RefreshCaches rebuilds the desktop file database and icon cache. The
-// icon cache only exists for themes that declare an index.theme; without
-// one GTK scans the directory directly, and running the tool would fail
-// harmlessly. Failures are non-fatal either way.
+// RefreshCaches refreshes the desktop file database of the user's menu
+// directory. It deliberately never runs gtk-update-icon-cache: the user
+// icon directory is watched by GTK (icons are picked up without a cache),
+// and forcing a rebuild there can activate a pre-existing shadowing
+// index.theme and break system-wide icon lookups. On-disk icon caches are
+// the package manager's job on system directories.
 func RefreshCaches() {
 	if p, err := exec.LookPath("update-desktop-database"); err == nil {
 		_ = exec.Command(p, xdg.AppsMenuDir()).Run()
-	}
-	theme := filepath.Join(xdg.IconsDir(), "hicolor")
-	if _, err := os.Stat(filepath.Join(theme, "index.theme")); err != nil {
-		return // user-local theme has no own index.theme; nothing to cache
-	}
-	if p, err := exec.LookPath("gtk-update-icon-cache"); err == nil {
-		_ = exec.Command(p, "-f", "-t", theme).Run()
 	}
 }

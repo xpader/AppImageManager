@@ -25,8 +25,8 @@ AppImageManager automates these steps: installs take care of file placement, ico
   - Refreshes the desktop database and the icon cache
 - **Installed apps list**: icon, name, version and size; launch (detached process), open directory, uninstall
 - **Uninstall**: removes the AppImage, desktop entries and theme icons based on the install record; detected data directories under `~/.config` etc. can be cleaned optionally; refuses to uninstall while the app is running
-- **Scan import**: brings AppImages already inside the install directory under management (moved into place, confirmed one by one); runs automatically for existing files at startup
-- **Startup repair**: migrates installs that do not follow the per-app subdirectory layout and fixes desktop shortcuts written to the wrong location (the desktop directory is resolved from `~/.config/user-dirs.dirs`)
+- **Foreign images are display-only**: AppImages in the install directory that were not installed by the manager are listed with an "unmanaged" badge (launch and open-directory only); nothing is ever processed silently — installing them requires the explicit row action plus confirmation
+- **Startup repair**: migrates installs made by the manager itself that do not follow the per-app subdirectory layout and fixes desktop shortcuts written to the wrong location (the desktop directory is resolved from `~/.config/user-dirs.dirs`)
 - **Settings**: install directory (native directory picker), whether to also create desktop shortcuts
 
 ## Build & Run
