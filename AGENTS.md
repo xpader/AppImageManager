@@ -28,6 +28,15 @@ go build -tags e2e -o /tmp/appimagemanager-e2e .
 MYGO_AUTOMATION=/tmp/aim.sock /tmp/appimagemanager-e2e &
 go install github.com/egoist/mygo/plugins/automation/cmd/mygo-automation
 mygo-automation open --socket /tmp/aim.sock && mygo-automation snapshot
+
+# 发布打包（AppImage，唯一发行格式）
+./scripts/build-appimage.sh     # 产物: build/linux-amd64/AppImageManager-<版本>-<架构>.AppImage
+                                # 需 squashfs-tools；GitHub 不可达时 AIM_PROXY=http://127.0.0.1:7890
+
+# 发布流程
+# 1. 改 mygo.json 的 version → ./scripts/build-appimage.sh
+# 2. git tag vX.Y.Z && git push --tags
+# 3. 在 GitHub Release 页面上传唯一的 AppImage 产物（二进制不进 git 仓库）
 ```
 
 改 UI 前先读 MyGo 自带代理指南：`go tool mygo skills`（`maintenance` / `automation`）。
@@ -58,6 +67,8 @@ manager 包不 import UI；进度通过 `ProgressFunc` 回调。测试通过注�
 6. **桌面目录必须用 `xdg.DesktopDir()`**（解析 user-dirs.dirs，中文系统是 `~/桌面`），禁止硬编码 `~/Desktop`。
 7. 启动顺序不可变：`refreshRows()`（先渲染 registry 已知内容）→ `EnsureLayout`（迁移根目录安装 + 修复错误位置的启动器）→ `ScanNew` 自动导入。
 8. 提取一律用 AppImage 自带 `--appimage-extract` **定向**拉取（`.DirIcon`、悬空符号链接目标、`*.desktop`、图标），不得整包解压；临时目录用完必须清理。
+9. **发行格式仅 AppImage**。`mygo.json` 设 `linux.formats: []`（mygo 的 tar.gz 仍会生成但不发布）。AppImage 由 `scripts/build-appimage.sh` 手动组装：**Type 2 = runtime 前缀 + squashfs 镜像直接拼接**，不用 `appimagetool`（continuous 版在本机会卡死在内部 poll、永远到不了 mksquashfs）。runtime 已 vendor 到 `tools/runtime-x86_64`，`tools/AppRun` 是 AppDir 启动脚本模板。
+10. **绘制 PNG 用 `image.NRGBA`（非预乘）**。`image.RGBA` 是预乘格式，把非预乘值写进去再经 PNG 编码"去预乘"会除出 >255 溢出 `uint8` 回绕成暗色（本项目踩过：白色 92% 透明度方块渲染成黑色）。应用图标渲染器在 `tools/genicon`（改配色/构图直接改它重新生成）。
 
 ## MyGo UI 易错点
 
@@ -78,5 +89,7 @@ manager 包不 import UI；进度通过 `ProgressFunc` 回调。测试通过注�
 ## 环境备注
 
 - `GOPROXY=https://goproxy.cn,direct`（proxy.golang.org 在本机不可达）
-- git 未安装；网络代理仅 goproxy.cn 与 dl.google.com 可用
+- **GitHub 直连缓慢/超时**：本机 127.0.0.1:7890 有 HTTP 代理，curl 加 `--proxy http://127.0.0.1:7890`，打包脚本用 `AIM_PROXY` 环境变量传入
+- git 已安装但未配置全局身份：本仓库使用仓库级身份 `xpader <xpader@users.noreply.github.com>`（如需修改自行 `git config`）
 - 系统细节：Linux Mint 27 / Cinnamon / X11，中文用户目录（`~/桌面`、`~/下载`）
+- Shell 操作：`pkill -f "模式"` 会匹配到自身所在的包装 shell 并误杀整条命令，模式里用一个字符类规避（如 `pkill -f "max-time [5]00"`），或直接按 PID kill
