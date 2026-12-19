@@ -30,12 +30,24 @@ type Installer struct {
 	// ExtractFn extracts metadata and icons; tests inject a fake.
 	// nil uses the real appimage.Extract.
 	ExtractFn func(string) (*appimage.Extracted, error)
+	// CacheRefresher refreshes desktop/icon caches; nil uses the real
+	// desktop.RefreshCaches. Batches set it to a no-op and refresh once
+	// at the end.
+	CacheRefresher func()
 }
 
 func (in *Installer) report(p Progress) {
 	if in.Progress != nil {
 		in.Progress(p)
 	}
+}
+
+func (in *Installer) refreshCaches() {
+	if in.CacheRefresher != nil {
+		in.CacheRefresher()
+		return
+	}
+	desktop.RefreshCaches()
 }
 
 // Pending is a prepared install awaiting user confirmation: metadata and
@@ -215,7 +227,7 @@ func (in *Installer) Commit(p *Pending, desktopShortcut bool) (*registry.App, er
 	if err := in.Registry.Upsert(app); err != nil {
 		return nil, err
 	}
-	desktop.RefreshCaches()
+	in.refreshCaches()
 	in.report(Progress{Stage: StageDone, Detail: app.Name})
 	return app, nil
 }

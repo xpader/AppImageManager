@@ -8,6 +8,7 @@ import (
 
 	"appimagemanager/internal/appimage"
 	"appimagemanager/internal/config"
+	"appimagemanager/internal/desktop"
 	"appimagemanager/internal/manager"
 	"appimagemanager/internal/registry"
 
@@ -291,7 +292,16 @@ func (m *appModel) cancelPending() {
 }
 
 // autoInstall installs without confirmation, for the startup scan.
+// autoInstall installs without confirmation dialogs (still one toast per
+// install), for imports the user explicitly requested. The desktop/icon
+// cache refresh runs once after the whole batch instead of per install —
+// a forced cache rebuild at startup makes desktops flicker.
 func (m *appModel) autoInstall(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	prev := m.inst.CacheRefresher
+	m.inst.CacheRefresher = func() {}
 	c := m.ctx
 	go func() {
 		for _, p := range paths {
@@ -308,7 +318,12 @@ func (m *appModel) autoInstall(paths []string) {
 				}
 			})
 		}
-		c.Post(func() { m.busy.Set(""); m.refreshRows() })
+		m.inst.CacheRefresher = prev
+		c.Post(func() {
+			m.busy.Set("")
+			m.refreshRows()
+			desktop.RefreshCaches()
+		})
 	}()
 }
 
@@ -328,7 +343,9 @@ func (m *appModel) scanImport() {
 }
 
 // startupScan migrates root-level installs into the per-app layout, then
-// imports AppImages not registered yet.
+// reports unmanaged AppImages for import. It deliberately does not install
+// anything by itself: on a fresh system a first launch would otherwise
+// rewrite launchers, install icons and rebuild caches unprompted.
 func (m *appModel) startupScan() {
 	if moved, err := manager.EnsureLayout(m.cfg.InstallDir, m.reg); err == nil && len(moved) > 0 {
 		m.post(func() {
@@ -344,7 +361,13 @@ func (m *appModel) startupScan() {
 	for i, it := range items {
 		paths[i] = it.Path
 	}
-	m.autoInstall(paths)
+	m.post(func() {
+		m.ctx.ToastAction(
+			fmt.Sprintf("发现 %d 个未管理的 AppImage", len(items)),
+			"导入",
+			func() { m.autoInstall(paths) },
+		)
+	})
 }
 
 // requestDelete opens the uninstall confirmation for an app.
