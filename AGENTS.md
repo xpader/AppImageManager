@@ -8,6 +8,12 @@ AppImageManager：基于 [MyGo](https://github.com/egoist/mygo) 原生 UI 的 Li
 
 核心承诺：**拖入即装好**（复制到安装目录、图标入主题、生成启动器），**卸载即清干净**（按 registry 精确反向删除）。目标桌面环境：Cinnamon/X11（中文 locale，桌面目录为 `~/桌面`）。
 
+## 协作红线
+
+- **用户没有主动提出提交/推送时，坚决不要自行 `git commit` 或 `git push`（包括顺手打 tag / 推 tag）。** 即使改动完成、测试全绿，也只停在本地工作区，等用户明确指示。
+- **提交与推送各自独立，严格按用户说的做**：用户只说「提交」就只 `git commit`，没提推送就不要 `git push`；只有用户明确说「推送」（或「提交并推送」）才执行推送。
+- **提交/推送是一次性的**：即使用户之前提过并已执行，之后的修改也不要自动提交/推送；每次都必须等用户对当前这批改动重新明确要求。
+
 ## 常用命令
 
 ```sh
@@ -46,14 +52,14 @@ mygo-automation open --socket /tmp/aim.sock && mygo-automation snapshot
 ```
 main.go / model.go / view.go / icons.go   UI 层：信号驱动视图 + 命令编排
 internal/xdg/        XDG 目录（DesktopDir 解析 ~/.config/user-dirs.dirs）
-internal/config/     设置（~/.config/appimagemanager/config.json）
+internal/config/     设置（~/.config/AppImageManager/config.json，MyGo PathUserData）
 internal/appimage/   检测/定向提取/内嵌 .desktop 解析/图标收集
 internal/desktop/    .desktop 生成、hicolor 图标安装、缓存刷新
-internal/registry/   已装清单（~/.local/share/appimagemanager/registry.json）
+internal/registry/   已装清单（~/.config/AppImageManager/registry.json）
 internal/manager/    Prepare/Commit 安装流水线、卸载、扫描、启动、迁移
 ```
 
-数据流：拖入/点选/行内「安装」 → `Installer.Prepare`（只提取元数据，不动文件）→ 确认框 → `Commit`（复制/归位 + 图标 + 启动器 + registry）→ 删除原文件询问 → `refreshRows`。外来 AppImage 只经 `ScanNew` 扫描展示，永不进入安装流水线。
+数据流：拖入/点选/行内「安装」 → `Installer.Prepare`（只提取元数据，不动文件）→ 确认框 → `Commit`（复制/归位 + 图标 + 启动器 + registry）→ 安装完成对话框（可选「删除原文件」）→ `refreshRows`。外来 AppImage 只经 `ScanNew` 扫描展示，永不进入安装流水线。
 
 manager 包不 import UI；进度通过 `ProgressFunc` 回调。测试通过注入 `ExtractFn` / `Running` 替换真实提取与进程检测。
 
@@ -61,7 +67,7 @@ manager 包不 import UI；进度通过 `ProgressFunc` 回调。测试通过注�
 
 1. **严禁向 `~/.local/share/icons/hicolor/` 写 `index.theme`，严禁对其运行 `gtk-update-icon-cache`**。用户级目录与系统级 hicolor 主题按名称合并，用户侧 index.theme 会遮蔽系统主题声明，导致全系统托盘/任务栏图标失效（本项目发生过真实事故）；在存在该文件的系统上强制重建缓存（`-f`）会把"GTK 宽松目录扫描"切换为"严格按遮蔽声明查找"，同样引发大面积图标失效（其他系统上踩过）。用户图标目录 GTK 有 inotify 监视、装图标即生效，无需缓存工具；图标缓存只在系统目录由包管理器维护。`update-desktop-database` 仅作用于用户菜单目录，安全，保留。
 2. `Icon=<id>` 无扩展名，图标按多尺寸装入 hicolor；**大于 256px 的图标必须同时复制一份到 256x256 槽位**（部分系统主题不声明更大目录）。
-3. **安装语义**：源文件在安装目录外 → 复制、保留原件、装完询问是否删除（`Pending.SourceKept`）；源文件在安装目录内 → 移动归位，无"原件"概念、不询问。已在规范子目录 `~/Apps/<Name>/` 的文件原地采纳。
+3. **安装语义**：源文件在安装目录外 → 复制、保留原件，装完弹「安装完成」对话框（主按钮「好的」关闭，可选的纯文字小按钮「删除原文件」点击后原地显示「删除中」→「原文件已删除」）（`Pending.SourceKept`）；源文件在安装目录内 → 移动归位，无「原件」概念、不弹该对话框。已在规范子目录 `~/Apps/<Name>/` 的文件原地采纳。
 4. 目录名 = `SanitizeDirName(Name)`；启动器 ID = `SanitizeID(Name)`，冲突加 `-2` 后缀；同 ID 再安装视为更新（保留目录、清理旧受管文件）。
 5. **显示名一律走 `displayName()`**：中文 locale（`LC_ALL`/`LC_MESSAGES`/`LANG` 以 zh 开头）用 `Name[zh_CN]`，与桌面快捷方式的取舍一致；搜索需同时匹配中英文名。
 6. **桌面目录必须用 `xdg.DesktopDir()`**（解析 user-dirs.dirs，中文系统是 `~/桌面`），禁止硬编码 `~/Desktop`。

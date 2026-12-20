@@ -19,7 +19,7 @@ AppImageManager automates these steps: installs take care of file placement, ico
 ## Features
 
 - **Drag-and-drop or file-picker install**: drop an `.AppImage` onto the window or click the install area to pick files. A confirmation dialog (icon, name, target location, size, desktop shortcut) precedes the install:
-  - Copies the image into the install directory (one subdirectory per app, e.g. `~/Apps/LocalSend/`), keeping the source file and asking whether to delete it afterwards
+  - Copies the image into the install directory (one subdirectory per app, e.g. `~/Apps/LocalSend/`), keeping the source file; once installed, a completion dialog offers deleting the original as an optional text button (the primary "OK" button just closes it)
   - Extracts embedded icons and installs them to `~/.local/share/icons/hicolor/` in multiple sizes
   - Generates a `.desktop` entry (including the localized `Name[zh_CN]` field)
   - Refreshes the desktop database and the icon cache
@@ -64,8 +64,9 @@ AIM_E2E_APPIMAGE=~/Apps/LocalSend/LocalSend-1.19.0-linux-x86-64.AppImage \
 └── icon.png                   # copy of the main icon
 ~/.local/share/icons/hicolor/{16x16…256x256,512x512,scalable}/apps/<id>.png|svg
 ~/.local/share/applications/<id>.desktop
-~/.config/appimagemanager/config.json        # settings
-~/.local/share/appimagemanager/registry.json # install record (uninstall reclaims based on it)
+~/.config/AppImageManager/config.json        # settings
+~/.config/AppImageManager/registry.json      # install record (uninstall reclaims based on it)
+~/.config/AppImageManager/window-state.json  # window size/position (MyGo); logs/ goes here too
 ```
 
 ## Architecture

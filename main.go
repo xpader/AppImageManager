@@ -8,6 +8,12 @@ import (
 )
 
 func main() {
+	// Pin a stable app name so MyGo derives one user data/cache/log directory
+	// (and single-instance lock) across dev and packaged builds. MyGo joins
+	// these paths with App.Name(), so config, registry, window state and logs
+	// all land in ~/.config/AppImageManager instead of splitting by case.
+	mygo.App.SetName("AppImageManager")
+
 	m, err := newAppModel()
 	if err != nil {
 		log.Fatal(err)

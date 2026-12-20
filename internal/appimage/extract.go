@@ -74,6 +74,49 @@ func Extract(appImagePath string) (*Extracted, error) {
 	return x, nil
 }
 
+// ExtractedIcon is a single icon pulled out of an AppImage for display.
+type ExtractedIcon struct {
+	// Path is the icon file inside a temporary directory; decode it before
+	// Cleanup.
+	Path string
+	tmp  string
+}
+
+// Cleanup removes the temporary extraction directory.
+func (x *ExtractedIcon) Cleanup() {
+	if x.tmp != "" {
+		_ = os.RemoveAll(x.tmp)
+		x.tmp = ""
+	}
+}
+
+// ExtractIcon pulls only an AppImage's icon (.DirIcon, following its
+// symlink) into a temp directory, without touching the AppImage itself: it
+// never sets the executable bit, so a non-executable image simply reports
+// an error. The caller owns the result and must call Cleanup.
+func ExtractIcon(appImagePath string) (*ExtractedIcon, error) {
+	tmp, err := os.MkdirTemp("", "aim-icon-")
+	if err != nil {
+		return nil, err
+	}
+	x := &ExtractedIcon{tmp: tmp}
+	root := filepath.Join(tmp, "squashfs-root")
+
+	if err := extractPattern(appImagePath, tmp, ".DirIcon"); err != nil {
+		x.Cleanup()
+		return nil, err
+	}
+	followDirIcon(appImagePath, tmp, root)
+
+	main := PickMainIcon(CollectIcons(root, ""))
+	if main == nil {
+		x.Cleanup()
+		return nil, ErrNotExtractable
+	}
+	x.Path = main.Path
+	return x, nil
+}
+
 // IconValue is the raw Icon= value of the embedded entry, if any.
 func (x *Extracted) IconValue() string {
 	if x.Entry != nil {

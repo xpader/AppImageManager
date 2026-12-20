@@ -160,7 +160,7 @@ func (m *appModel) appRowView(r *appRow) {
 // AppImageManager did not install: display-only, with an explicit install
 // button. Launching never modifies the file.
 func (m *appModel) foreignRowView(r *appRow) {
-	ui.Icon(glyphApp).Style(s.Width(36), s.Height(36), s.TextColor(s.Palette.TextMuted))
+	m.iconView(r, 36)
 
 	ui.Column().Style(s.Of(s.Grow(1), s.Gap(2))).Children(func() {
 		ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center))).Children(func() {
@@ -335,24 +335,46 @@ func (m *appModel) pendingIconView(p *manager.Pending, size float32) {
 	}
 }
 
-// deleteOriginalDialog asks whether to delete the original AppImage after
-// an install copied it into the install directory. Keeping is the default.
+// deleteOriginalDialog acknowledges a completed install and offers to
+// delete the kept original as an optional, subtle action.
 func (m *appModel) deleteOriginalDialog() {
 	ui.DialogFor(m.deleteOriginal, func(src *string, panel ui.Element) {
-		panel.Label("删除原文件？")
+		panel.Label("安装完成")
 		if src == nil {
 			return
 		}
 		ui.Column().Style(s.Of(s.Gap(12), s.Width(440))).Children(func() {
-			ui.Text("安装完成。原文件仍保留在：").Style(s.FontWeight(s.Bold))
+			ui.Text("安装完成").Style(s.Of(s.FontSize(16), s.FontWeight(s.Bold)))
 			ui.Text(*src).Style(mutedSmall)
-			ui.Row().Style(s.Of(s.Gap(8), s.Justify(s.End))).Children(func() {
-				ui.PrimaryButton("保留").OnClick(func() { m.keepOriginal() })
-				ui.Button("删除原文件").Style(s.TextColor(s.Palette.Danger)).
-					OnClick(func() { m.deleteOriginalConfirm() })
+			ui.Row().Style(s.Of(s.Gap(8), s.Justify(s.End), s.Align(s.Center))).Children(func() {
+				m.deleteOriginalAction()
+				ui.PrimaryButton("好的").OnClick(func() { m.dismissInstalled() })
 			})
 		})
 	})
+}
+
+// deleteOriginalAction is the optional "delete the kept original" button: a
+// plain-text link that tints on hover, turning into "删除中" then
+// "原文件已删除" once clicked.
+func (m *appModel) deleteOriginalAction() ui.Element {
+	return ui.Button(func() string {
+		switch m.deletePhase.Get() {
+		case deleteBusy:
+			return "删除中"
+		case deleteDone:
+			return "原文件已删除"
+		default:
+			return "删除原文件"
+		}
+	}).Style(s.Of(
+		s.Background(s.Transparent),
+		s.BorderWidth(0),
+		s.Padding(6, 10),
+		s.TextColor(s.Palette.TextMuted),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	)).OnClick(func() { m.deleteOriginalNow() })
 }
 
 // settingsDialog edits the install directory and shortcut behavior.

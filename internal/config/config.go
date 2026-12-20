@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 
 	"appimagemanager/internal/xdg"
+
+	"github.com/egoist/mygo"
 )
 
 // Config holds the user's preferences.
@@ -18,9 +20,14 @@ type Config struct {
 	DesktopShortcut bool `json:"desktop_shortcut"`
 }
 
-// Path returns the config file location.
-func Path() string {
-	return filepath.Join(xdg.ConfigHome(), "appimagemanager", "config.json")
+// Path returns the config file location, under MyGo's user data directory
+// (~/.config/<Name> on Linux), alongside its window state and logs.
+func Path() (string, error) {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "config.json"), nil
 }
 
 // Default returns the default configuration.
@@ -34,7 +41,11 @@ func Default() *Config {
 // Load reads the config file, returning defaults when it does not exist.
 func Load() (*Config, error) {
 	c := Default()
-	data, err := os.ReadFile(Path())
+	p, err := Path()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil
 	}
@@ -52,8 +63,8 @@ func Load() (*Config, error) {
 
 // Save writes the config atomically.
 func (c *Config) Save() error {
-	p := Path()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	p, err := Path()
+	if err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(c, "", "  ")

@@ -19,7 +19,7 @@ AppImageManager 针对以上问题提供自动化：安装时完成文件归位�
 ## 功能
 
 - **拖入或点选安装**：将 `.AppImage` 拖入窗口，或点击安装区通过文件选择器选取；弹出确认框（图标、名称、目标位置、大小、是否创建桌面快捷方式），确认后执行：
-  - 复制至安装目录（每应用一个子目录，如 `~/Apps/LocalSend/`），保留源文件，安装完成后询问是否删除
+  - 复制至安装目录（每应用一个子目录，如 `~/Apps/LocalSend/`），保留源文件；安装完成后弹出「安装完成」对话框，可选的「删除原文件」为小号文字按钮（主按钮「好的」直接关闭）
   - 提取内嵌图标，按多尺寸安装至 `~/.local/share/icons/hicolor/`
   - 生成 `.desktop` 桌面入口（含 `Name[zh_CN]` 本地化字段）
   - 刷新桌面数据库与图标缓存
@@ -64,8 +64,9 @@ AIM_E2E_APPIMAGE=~/Apps/LocalSend/LocalSend-1.19.0-linux-x86-64.AppImage \
 └── icon.png                   # 主图标副本
 ~/.local/share/icons/hicolor/{16x16…256x256,512x512,scalable}/apps/<id>.png|svg
 ~/.local/share/applications/<id>.desktop
-~/.config/appimagemanager/config.json        # 设置
-~/.local/share/appimagemanager/registry.json # 安装清单（卸载依据其精确回收）
+~/.config/AppImageManager/config.json        # 设置
+~/.config/AppImageManager/registry.json      # 安装清单（卸载依据其精确回收）
+~/.config/AppImageManager/window-state.json  # 窗口尺寸/位置（MyGo 框架）；logs/ 也在这里
 ```
 
 ## 架构

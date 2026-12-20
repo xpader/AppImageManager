@@ -9,7 +9,8 @@ import (
 
 func TestRegistryRoundtrip(t *testing.T) {
 	tmp := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "data"))
+	t.Setenv("HOME", tmp)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "config"))
 
 	r, err := Load()
 	if err != nil {
@@ -53,14 +54,19 @@ func TestRegistryRoundtrip(t *testing.T) {
 
 func TestUpsertReplaces(t *testing.T) {
 	tmp := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "data"))
+	t.Setenv("HOME", tmp)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "config"))
 	r, _ := Load()
 	r.Upsert(&App{ID: "a", Name: "A", InstalledAt: time.Now()})
 	r.Upsert(&App{ID: "a", Name: "A2", InstalledAt: time.Now()})
 	if got := r.ByID("a"); got.Name != "A2" || len(r.List()) != 1 {
 		t.Errorf("upsert should replace, got %+v", got)
 	}
-	if _, err := os.Stat(Path()); err != nil {
+	p, err := Path()
+	if err != nil {
+		t.Fatalf("Path: %v", err)
+	}
+	if _, err := os.Stat(p); err != nil {
 		t.Errorf("registry file should exist: %v", err)
 	}
 }

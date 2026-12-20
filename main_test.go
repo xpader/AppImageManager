@@ -117,7 +117,7 @@ func TestInstallThroughDropFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(tt, m)
-	if !tt.HasText("安装完成。原文件仍保留在：") {
+	if !tt.HasText("安装完成") {
 		t.Fatalf("delete question missing, texts: %v", tt.Texts())
 	}
 	if _, err := os.Stat(src); err != nil {
@@ -125,7 +125,7 @@ func TestInstallThroughDropFlow(t *testing.T) {
 	}
 
 	// Keep: the original stays and the row shows.
-	if err := tt.Click("保留"); err != nil {
+	if err := tt.Click("好的"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt, m)
@@ -232,7 +232,7 @@ func TestDeleteDialogFlow(t *testing.T) {
 	}
 	settle(tt, m)
 	// Answer the delete question with "keep" first.
-	if err := tt.Click("保留"); err != nil {
+	if err := tt.Click("好的"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt, m)
@@ -311,7 +311,7 @@ func TestStartupShowsInstalledApps(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(tt, m)
-	if err := tt.Click("保留"); err != nil {
+	if err := tt.Click("好的"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt, m)
@@ -384,7 +384,7 @@ func TestScanShowsForeignWithoutProcessing(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(tt, m)
-	if err := tt.Click("保留"); err != nil {
+	if err := tt.Click("好的"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt, m)

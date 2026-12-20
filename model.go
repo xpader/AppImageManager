@@ -29,6 +29,16 @@ type appRow struct {
 	visual  iconVisual
 }
 
+// deletePhase is the state of the optional "delete original file" action
+// in the post-install dialog.
+type deletePhase int
+
+const (
+	deleteReady deletePhase = iota // shows "删除原文件"
+	deleteBusy                     // "删除中"
+	deleteDone                     // "原文件已删除"
+)
+
 // appModel is the state the window shows, in signals, plus the services it
 // drives. Signals change only on the main thread (handlers and posts).
 type appModel struct {
@@ -50,11 +60,18 @@ type appModel struct {
 	// deleteOriginal asks whether to delete the original AppImage after a
 	// copy-based install; nil while no question is open.
 	deleteOriginal *ui.Signal[*string]
+	// deletePhase tracks the optional delete action inside the
+	// post-install dialog.
+	deletePhase *ui.Signal[deletePhase]
 
 	// ctx is the window context, captured when the view runs; nil in
 	// tests that do not need toasts. All UI updates go through post.
 	ctx       *ui.Context
 	iconCache map[string]iconVisual
+	// foreignIcons caches lazily-extracted icons for foreign AppImages,
+	// keyed by file path; foreignIconSeen marks paths already attempted.
+	foreignIcons    map[string]iconVisual
+	foreignIconSeen map[string]bool
 	// scanStarted guards startupScan against the watch re-running it.
 	scanStarted bool
 	// pendingQueue holds prepared installs waiting for the dialog.
@@ -72,7 +89,11 @@ func newAppModel() (*appModel, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, cfgErr := os.Stat(config.Path())
+	cfgPath, err := config.Path()
+	if err != nil {
+		return nil, err
+	}
+	_, cfgErr := os.Stat(cfgPath)
 	m := &appModel{
 		cfg: cfg,
 		reg: reg,
@@ -87,15 +108,18 @@ func newAppModel() (*appModel, error) {
 			}
 			return true
 		}),
-		query:          ui.NewSignal(""),
-		busy:           ui.NewSignal(""),
-		dropHot:        ui.NewSignal(false),
-		settingsOpen:   ui.NewSignal(false),
-		deleteTarget:   ui.NewSignal[*registry.App](nil),
-		firstRun:       ui.NewSignal(os.IsNotExist(cfgErr)),
-		pendingSignal:  ui.NewSignal[*manager.Pending](nil),
-		deleteOriginal: ui.NewSignal[*string](nil),
-		iconCache:      map[string]iconVisual{},
+		query:           ui.NewSignal(""),
+		busy:            ui.NewSignal(""),
+		dropHot:         ui.NewSignal(false),
+		settingsOpen:    ui.NewSignal(false),
+		deleteTarget:    ui.NewSignal[*registry.App](nil),
+		firstRun:        ui.NewSignal(os.IsNotExist(cfgErr)),
+		pendingSignal:   ui.NewSignal[*manager.Pending](nil),
+		deleteOriginal:  ui.NewSignal[*string](nil),
+		deletePhase:     ui.NewSignal(deleteReady),
+		iconCache:       map[string]iconVisual{},
+		foreignIcons:    map[string]iconVisual{},
+		foreignIconSeen: map[string]bool{},
 	}
 	m.inst = &manager.Installer{Config: cfg, Registry: reg}
 	m.unin = &manager.Uninstaller{Registry: reg, InstallDir: cfg.InstallDir}
@@ -136,16 +160,46 @@ func (m *appModel) refreshRows() {
 	}
 	for _, it := range manager.ScanNew(m.cfg.InstallDir, m.reg) {
 		name, version := appimage.SplitNameVersion(filepath.Base(it.Path))
-		rows = append(rows, &appRow{
+		row := &appRow{
 			foreign: true,
 			path:    it.Path,
 			dir:     filepath.Dir(it.Path),
 			name:    name,
 			version: version,
 			size:    it.Size,
-		})
+		}
+		if v, ok := m.foreignIcons[it.Path]; ok {
+			row.visual = v
+		} else {
+			m.requestForeignIcon(it.Path)
+		}
+		rows = append(rows, row)
 	}
 	m.apps.Set(rows)
+}
+
+// requestForeignIcon lazily extracts a foreign AppImage's icon in the
+// background and refreshes the list when done. It never modifies the
+// foreign file (no executable bit is set), so a non-executable image keeps
+// the placeholder. Each path is attempted once per run.
+func (m *appModel) requestForeignIcon(path string) {
+	if m.ctx == nil || m.foreignIconSeen[path] {
+		return
+	}
+	m.foreignIconSeen[path] = true
+	c := m.ctx
+	go func() {
+		icon, err := appimage.ExtractIcon(path)
+		if err != nil {
+			return
+		}
+		v := decodeIcon(icon.Path)
+		icon.Cleanup()
+		c.Post(func() {
+			m.foreignIcons[path] = v
+			m.refreshRows()
+		})
+	}()
 }
 
 // filtered applies the search query to the current rows.
@@ -276,6 +330,7 @@ func (m *appModel) confirmPending(desktopShortcut bool) {
 			m.toast("已安装 " + rec.Name)
 			if p.SourceKept && p.Source != "" {
 				src := p.Source
+				m.deletePhase.Set(deleteReady)
 				m.deleteOriginal.Set(&src)
 				return // ask before the next pending dialog appears
 			}
@@ -284,24 +339,44 @@ func (m *appModel) confirmPending(desktopShortcut bool) {
 	}()
 }
 
-// keepOriginal answers the delete question with "keep".
-func (m *appModel) keepOriginal() {
+// dismissInstalled closes the post-install dialog and shows the next
+// pending install (if any).
+func (m *appModel) dismissInstalled() {
 	m.deleteOriginal.Set(nil)
+	m.deletePhase.Set(deleteReady)
 	m.showNextPending()
 }
 
-// deleteOriginalConfirm answers the delete question with "delete".
-func (m *appModel) deleteOriginalConfirm() {
-	if p := m.deleteOriginal.Peek(); p != nil {
-		path := *p
-		if err := os.Remove(path); err != nil {
-			m.toast("删除原文件失败：" + err.Error())
-		} else {
-			m.toast("已删除原文件")
-		}
+// deleteOriginalNow deletes the kept original AppImage asynchronously,
+// moving the dialog's action through "删除中" then "原文件已删除".
+func (m *appModel) deleteOriginalNow() {
+	p := m.deleteOriginal.Peek()
+	if p == nil || *p == "" || m.deletePhase.Peek() != deleteReady {
+		return
 	}
-	m.deleteOriginal.Set(nil)
-	m.showNextPending()
+	path := *p
+	m.deletePhase.Set(deleteBusy)
+	if m.ctx == nil {
+		// No window (tests without a view): delete synchronously.
+		if err := os.Remove(path); err != nil {
+			m.deletePhase.Set(deleteReady)
+		} else {
+			m.deletePhase.Set(deleteDone)
+		}
+		return
+	}
+	c := m.ctx
+	go func() {
+		err := os.Remove(path)
+		c.Post(func() {
+			if err != nil {
+				m.deletePhase.Set(deleteReady)
+				m.toast("删除原文件失败：" + err.Error())
+				return
+			}
+			m.deletePhase.Set(deleteDone)
+		})
+	}()
 }
 
 // cancelPending drops the pending app the dialog showed.

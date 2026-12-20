@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"appimagemanager/internal/xdg"
+	"github.com/egoist/mygo"
 )
 
 // App is one installed AppImage and every file created for it.
@@ -50,14 +50,23 @@ type Registry struct {
 	apps []*App
 }
 
-// Path returns the registry file location.
-func Path() string {
-	return filepath.Join(xdg.DataHome(), "appimagemanager", "registry.json")
+// Path returns the registry file location, under MyGo's user data directory
+// (~/.config/<Name> on Linux), alongside the config and window state.
+func Path() (string, error) {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "registry.json"), nil
 }
 
 // Load reads the registry, returning an empty one when the file is absent.
 func Load() (*Registry, error) {
-	r := &Registry{path: Path()}
+	p, err := Path()
+	if err != nil {
+		return nil, err
+	}
+	r := &Registry{path: p}
 	data, err := os.ReadFile(r.path)
 	if os.IsNotExist(err) {
 		return r, nil
