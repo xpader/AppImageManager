@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"appimagemanager/internal/appimage"
 	"appimagemanager/internal/xdg"
@@ -36,9 +38,24 @@ func InstallIcons(id string, icons []appimage.IconInfo, main *appimage.IconInfo)
 		if seen[sizeDir] {
 			return nil
 		}
-		dst := filepath.Join(theme, sizeDir, "apps", id+filepath.Ext(src))
-		if err := appimage.CopyIcon(src, dst); err != nil {
-			return err
+		var dst string
+		if px, ok := sizeDirPixels(sizeDir); ok {
+			png := filepath.Join(theme, sizeDir, "apps", id+".png")
+			wrote, err := appimage.WriteIconPng(src, png, px)
+			if err != nil {
+				return err
+			}
+			if wrote {
+				dst = png
+			}
+		}
+		if dst == "" {
+			// Scalable (SVG), undecodable rasters (XPM), or an image already
+			// at the slot's size: copy the source verbatim.
+			dst = filepath.Join(theme, sizeDir, "apps", id+filepath.Ext(src))
+			if err := appimage.CopyIcon(src, dst); err != nil {
+				return err
+			}
 		}
 		seen[sizeDir] = true
 		written = append(written, dst)
@@ -117,6 +134,20 @@ func sizeDirName(size int) string {
 		}
 	}
 	return fmt.Sprintf("%dx%d", best, best)
+}
+
+// sizeDirPixels parses a "<n>x<n>" hicolor size directory; ok is false for
+// non-numeric entries such as "scalable".
+func sizeDirPixels(dir string) (int, bool) {
+	a, b, ok := strings.Cut(dir, "x")
+	if !ok || a != b {
+		return 0, false
+	}
+	n, err := strconv.Atoi(a)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 // RefreshCaches refreshes the desktop file database of the user's menu

@@ -1,6 +1,9 @@
 package desktop
 
 import (
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,5 +142,78 @@ func TestInstallAndRemoveIcons(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(theme, "64x64", "apps", "demoapp.png")); !os.IsNotExist(err) {
 		t.Error("icon should be gone")
+	}
+}
+
+func TestInstallIconsScalesToSlot(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "data"))
+	dir := t.TempDir()
+
+	writePNG := func(name string, w, h int) string {
+		p := filepath.Join(dir, name)
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				img.SetNRGBA(x, y, color.NRGBA{R: 0x10, G: 0x80, B: 0xC0, A: 0xFF})
+			}
+		}
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	decodeSize := func(p string) (int, int) {
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		cfg, _, err := image.DecodeConfig(f)
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		return cfg.Width, cfg.Height
+	}
+
+	theme := filepath.Join(tmp, "data", "icons", "hicolor")
+	big := writePNG("big.png", 1024, 1024)
+	main := appimage.IconInfo{Path: big, Size: 1024}
+	written, err := InstallIcons("bigapp", []appimage.IconInfo{main}, &main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at256 := filepath.Join(theme, "256x256", "apps", "bigapp.png")
+	at512 := filepath.Join(theme, "512x512", "apps", "bigapp.png")
+	if len(written) != 2 || written[0] != at256 || written[1] != at512 {
+		t.Fatalf("written = %v", written)
+	}
+	if w, h := decodeSize(at256); w != 256 || h != 256 {
+		t.Errorf("256 slot is %dx%d, want 256x256", w, h)
+	}
+	if w, h := decodeSize(at512); w != 512 || h != 512 {
+		t.Errorf("512 slot is %dx%d, want 512x512", w, h)
+	}
+
+	// A source already at its slot's size is copied verbatim.
+	small := writePNG("small.png", 32, 32)
+	sm := appimage.IconInfo{Path: small, Size: 32}
+	written, err = InstallIcons("smallapp", []appimage.IconInfo{sm}, &sm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(written) != 1 || written[0] != filepath.Join(theme, "32x32", "apps", "smallapp.png") {
+		t.Fatalf("small written = %v", written)
+	}
+	if w, h := decodeSize(written[0]); w != 32 || h != 32 {
+		t.Errorf("32 slot is %dx%d, want 32x32", w, h)
 	}
 }

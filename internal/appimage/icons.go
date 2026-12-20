@@ -1,14 +1,17 @@
 package appimage
 
 import (
+	"bytes"
 	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 
 	_ "image/gif"
 	_ "image/jpeg"
-	_ "image/png"
+
+	xdraw "golang.org/x/image/draw"
 )
 
 // IconInfo describes one usable icon file found inside an AppImage.
@@ -218,4 +221,47 @@ func CopyIcon(src, dst string) error {
 		return err
 	}
 	return os.WriteFile(dst, data, 0o644)
+}
+
+// WriteIconPng writes the raster icon at src to dst as a size×size PNG,
+// scaling to fit while preserving aspect ratio (centered on a transparent
+// canvas). It reports false, writing nothing, when src is not a decodable
+// raster image (e.g. XPM) or is already exactly size×size, so the caller
+// can copy it verbatim instead.
+func WriteIconPng(src, dst string, size int) (bool, error) {
+	f, err := os.Open(src)
+	if err != nil {
+		return false, err
+	}
+	img, _, err := image.Decode(f)
+	f.Close()
+	if err != nil {
+		return false, nil
+	}
+
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 || (w == size && h == size) {
+		return false, nil
+	}
+
+	out := image.NewNRGBA(image.Rect(0, 0, size, size))
+	scale := float64(size) / float64(max(w, h))
+	dw := max(int(float64(w)*scale+0.5), 1)
+	dh := max(int(float64(h)*scale+0.5), 1)
+	dx := (size - dw) / 2
+	dy := (size - dh) / 2
+	xdraw.CatmullRom.Scale(out, image.Rect(dx, dy, dx+dw, dy+dh), img, b, xdraw.Over, nil)
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, out); err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(dst, buf.Bytes(), 0o644); err != nil {
+		return false, err
+	}
+	return true, nil
 }
