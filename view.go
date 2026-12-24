@@ -1,8 +1,6 @@
 package main
 
 import (
-	"fmt"
-
 	"appimagemanager/internal/manager"
 	"appimagemanager/internal/registry"
 
@@ -33,6 +31,8 @@ var (
 
 	smallButton = s.Height(30)
 )
+
+const repoURL = "https://github.com/xpader/AppImageManager"
 
 // view makes the window's interface. It runs once, as the window opens.
 func (m *appModel) view() {
@@ -212,26 +212,26 @@ func (m *appModel) iconView(r *appRow, size float32) {
 	}
 }
 
-// statusBar shows progress while busy, otherwise a summary line.
+// appVersion is the version shown in the footer.
+func appVersion() string {
+	if v := mygo.App.Version(); v != "" {
+		return v
+	}
+	return "dev"
+}
+
+// statusBar shows progress while busy, otherwise the centered version footer
+// whose app name links to the project's GitHub page.
 func (m *appModel) statusBar() {
-	ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(4, 2))).Children(func() {
+	ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.Padding(4, 2))).Children(func() {
 		ui.Show(func() bool { return m.busy.Get() != "" },
 			func() {
 				ui.Spinner()
 				ui.Text(func() string { return m.busy.Get() }).Style(muted)
 			},
 			func() {
-				ui.Text(func() string {
-					managed, foreign := 0, 0
-					for _, r := range m.apps.Get() {
-						if r.foreign {
-							foreign++
-						} else {
-							managed++
-						}
-					}
-					return fmt.Sprintf("%d 个已托管 · %d 个未托管 · 安装目录：%s", managed, foreign, m.cfg.InstallDir)
-				}).Style(mutedSmall)
+				ui.Link("AppImageManager", repoURL).Style(s.FontSize(11))
+				ui.Text("v" + appVersion()).Style(mutedSmall)
 			})
 	})
 }

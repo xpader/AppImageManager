@@ -86,6 +86,14 @@ func TestViewEmpty(t *testing.T) {
 	if !tt.HasText("安装 AppImage") {
 		t.Errorf("drop zone text missing, texts: %v", tt.Texts())
 	}
+	if !tt.HasText("AppImageManager") || !tt.HasText("v"+appVersion()) {
+		t.Errorf("version footer missing, texts: %v", tt.Texts())
+	}
+	for _, unwanted := range []string{"个已托管", "安装目录："} {
+		if tt.HasText(unwanted) {
+			t.Errorf("status bar should not show %q, texts: %v", unwanted, tt.Texts())
+		}
+	}
 }
 
 func TestInstallThroughDropFlow(t *testing.T) {
