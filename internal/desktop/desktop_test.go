@@ -17,6 +17,7 @@ func TestRenderEntry(t *testing.T) {
 		ID: "localsend", Name: "本地发送", NameZhCN: "本地发送",
 		Comment: "Share", CommentZhCN: "分享",
 		ExecPath:   "/home/u/Apps/LocalSend/LocalSend-1.19.0.AppImage",
+		IconPath:   "/home/u/Apps/LocalSend/icon.png",
 		WorkDir:    "/home/u/Apps/LocalSend",
 		Categories: []string{"Network", "Utility"},
 	})
@@ -25,13 +26,23 @@ func TestRenderEntry(t *testing.T) {
 		"Name[zh_CN]=本地发送",
 		"Comment[zh_CN]=分享",
 		`Exec=/home/u/Apps/LocalSend/LocalSend-1.19.0.AppImage %U`,
-		"Icon=localsend",
+		"Icon=/home/u/Apps/LocalSend/icon.png",
 		"Categories=Network;Utility;",
 		"Terminal=false",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+func TestRenderIconFallsBackToID(t *testing.T) {
+	out := Render(EntryParams{
+		ID: "demo", Name: "Demo",
+		ExecPath: "/opt/demo.AppImage",
+	})
+	if !strings.Contains(out, "Icon=demo\n") {
+		t.Errorf("Icon fallback missing:\n%s", out)
 	}
 }
 

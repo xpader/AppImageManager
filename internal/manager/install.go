@@ -216,6 +216,7 @@ func (in *Installer) Commit(p *Pending, desktopShortcut bool) (*registry.App, er
 		Comment:     app.Comment,
 		CommentZhCN: app.CommentZhCN,
 		ExecPath:    finalPath,
+		IconPath:    launcherIcon(app),
 		WorkDir:     app.Dir,
 		Categories:  app.Categories,
 	}, desktopShortcut)

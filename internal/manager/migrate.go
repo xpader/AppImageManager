@@ -3,6 +3,7 @@ package manager
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"appimagemanager/internal/appimage"
 	"appimagemanager/internal/desktop"
@@ -78,9 +79,10 @@ func EnsureLayout(installDir string, reg *registry.Registry) ([]Migrated, error)
 			}
 		} else if app.IconFile == "" && len(app.IconsInstalled) > 0 {
 			// Root-adopted installs had no side copy; make one now from the
-			// largest installed theme icon.
-			app.IconFile = filepath.Join(canonical, "icon"+filepath.Ext(app.IconsInstalled[0]))
-			if err := appimage.CopyIcon(largestIcon(app.IconsInstalled), app.IconFile); err != nil {
+			// best installed theme icon.
+			src := largestIcon(app.IconsInstalled)
+			app.IconFile = filepath.Join(canonical, "icon"+filepath.Ext(src))
+			if err := appimage.CopyIcon(src, app.IconFile); err != nil {
 				app.IconFile = ""
 			}
 		}
@@ -96,6 +98,7 @@ func EnsureLayout(installDir string, reg *registry.Registry) ([]Migrated, error)
 			Comment:        app.Comment,
 			CommentZhCN:    app.CommentZhCN,
 			ExecPath:       app.AppImage,
+			IconPath:       launcherIcon(app),
 			WorkDir:        app.Dir,
 			Categories:     app.Categories,
 			StartupWMClass: prev.StartupWMClass,
@@ -128,11 +131,10 @@ func repairLaunchers(app *registry.App) bool {
 	if shortcut {
 		want = append(want, filepath.Join(xdg.DesktopDir(), app.ID+".desktop"))
 	}
-	if samePaths(app.DesktopFiles, want) {
+	prev := readEntry(app)
+	if samePaths(app.DesktopFiles, want) && prev.Icon == expectedIcon(app) {
 		return false // healthy, nothing to do
 	}
-
-	prev := readEntry(app)
 	entries, err := desktop.WriteEntries(desktop.EntryParams{
 		ID:             app.ID,
 		Name:           app.Name,
@@ -140,6 +142,7 @@ func repairLaunchers(app *registry.App) bool {
 		Comment:        app.Comment,
 		CommentZhCN:    app.CommentZhCN,
 		ExecPath:       app.AppImage,
+		IconPath:       launcherIcon(app),
 		WorkDir:        app.Dir,
 		Categories:     app.Categories,
 		StartupWMClass: prev.StartupWMClass,
@@ -192,12 +195,43 @@ func readEntry(app *registry.App) *appimage.Entry {
 	return &appimage.Entry{}
 }
 
-// largestIcon picks the icon path with the biggest pixel size in its dir
-// name (hicolor/<size>x<size>/apps/...).
+// launcherIcon returns the absolute icon path for .desktop Icon= values:
+// the side copy next to the AppImage when present, otherwise the best
+// installed hicolor icon (root-adopted installs), or "" if no icon was
+// extracted.
+func launcherIcon(app *registry.App) string {
+	if app.IconFile != "" {
+		return app.IconFile
+	}
+	if len(app.IconsInstalled) == 0 {
+		return ""
+	}
+	return largestIcon(app.IconsInstalled)
+}
+
+// expectedIcon is the Icon= value Render produces for the app.
+func expectedIcon(app *registry.App) string {
+	if p := launcherIcon(app); p != "" {
+		return p
+	}
+	return app.ID
+}
+
+// largestIcon picks the best icon path: SVG if available, otherwise the
+// biggest pixel size in its dir name (hicolor/<size>x<size>/apps/...).
 func largestIcon(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
 	best := paths[0]
-	bestSize := 0
-	for _, p := range paths {
+	if strings.EqualFold(filepath.Ext(best), ".svg") {
+		return best
+	}
+	bestSize := dirSize(best)
+	for _, p := range paths[1:] {
+		if strings.EqualFold(filepath.Ext(p), ".svg") {
+			return p
+		}
 		if size := dirSize(p); size > bestSize {
 			best, bestSize = p, size
 		}

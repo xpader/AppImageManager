@@ -11,6 +11,8 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 
+	"appimagemanager/internal/atomicfile"
+
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -211,16 +213,15 @@ func fileSize(path string) int64 {
 	return st.Size()
 }
 
-// CopyIcon copies an icon file to dst, creating parent directories.
+// CopyIcon atomically copies an icon file to dst, creating parent
+// directories. Writing via rename lets icon directories be picked up by
+// desktop file monitors.
 func CopyIcon(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, data, 0o644)
+	return atomicfile.Write(dst, data, 0o644)
 }
 
 // WriteIconPng writes the raster icon at src to dst as a size×size PNG,
@@ -257,10 +258,7 @@ func WriteIconPng(src, dst string, size int) (bool, error) {
 	if err := png.Encode(&buf, out); err != nil {
 		return false, err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return false, err
-	}
-	if err := os.WriteFile(dst, buf.Bytes(), 0o644); err != nil {
+	if err := atomicfile.Write(dst, buf.Bytes(), 0o644); err != nil {
 		return false, err
 	}
 	return true, nil

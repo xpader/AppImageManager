@@ -9,12 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	"appimagemanager/internal/atomicfile"
 	"appimagemanager/internal/xdg"
 )
 
 // EntryParams describes the launcher to generate.
 type EntryParams struct {
-	// ID is the launcher file stem and theme icon name (e.g. "localsend").
+	// ID is the launcher file stem (e.g. "localsend").
 	ID          string
 	Name        string
 	NameZhCN    string
@@ -22,6 +23,9 @@ type EntryParams struct {
 	CommentZhCN string
 	// ExecPath is the absolute AppImage path (%U passes URLs through).
 	ExecPath string
+	// IconPath is the absolute icon file path for Icon=. When empty, ID is
+	// used as a themed icon name fallback.
+	IconPath string
 	// WorkDir is the directory launchers start in (the app directory).
 	WorkDir        string
 	Categories     []string
@@ -73,7 +77,11 @@ func Render(p EntryParams) string {
 	if p.WorkDir != "" {
 		fmt.Fprintf(&b, "Path=%s\n", p.WorkDir)
 	}
-	fmt.Fprintf(&b, "Icon=%s\n", p.ID)
+	icon := p.IconPath
+	if icon == "" {
+		icon = p.ID
+	}
+	fmt.Fprintf(&b, "Icon=%s\n", icon)
 	if p.StartupWMClass != "" {
 		fmt.Fprintf(&b, "StartupWMClass=%s\n", p.StartupWMClass)
 	}
@@ -87,16 +95,11 @@ func Render(p EntryParams) string {
 	return b.String()
 }
 
-// writeLauncher writes content and marks it executable, as desktop
-// environments require launchers to be executable.
+// writeLauncher atomically writes content and marks it executable, as
+// desktop environments require launchers to be executable. Replacing via
+// rename also makes desktop file monitors notice updates.
 func writeLauncher(path, content string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o755)
+	return atomicfile.Write(path, []byte(content), 0o755)
 }
 
 // RemoveEntries deletes the launchers with the given id (menu entry and,

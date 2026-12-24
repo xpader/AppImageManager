@@ -138,9 +138,15 @@ func TestInstallPipeline(t *testing.T) {
 	if !strings.Contains(string(data), "Name[zh_CN]=演示应用") {
 		t.Errorf("zh name missing:\n%s", data)
 	}
+	if app.IconFile == "" || !strings.Contains(string(data), "Icon="+app.IconFile+"\n") {
+		t.Errorf("Icon should point at the absolute icon path %q:\n%s", app.IconFile, data)
+	}
 	desktopEntry := filepath.Join(e.root, "xdg", "Desktop", app.ID+".desktop")
-	if _, err := os.Stat(desktopEntry); err != nil {
+	desktopData, err := os.ReadFile(desktopEntry)
+	if err != nil {
 		t.Errorf("desktop copy: %v", err)
+	} else if !strings.Contains(string(desktopData), "Icon="+app.IconFile+"\n") {
+		t.Errorf("desktop copy should use the absolute icon path:\n%s", desktopData)
 	}
 
 	// Theme icons + app dir icon copy.

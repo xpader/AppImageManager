@@ -73,9 +73,13 @@ func TestEnsureLayoutMigratesRootInstalls(t *testing.T) {
 		t.Errorf("launcher not rewritten:\n%s", data)
 	}
 
-	// Icon copy now lives in the app dir (made from the theme icon).
+	// Icon copy now lives in the app dir (made from the theme icon) and
+	// the launcher points at it directly.
 	if app.IconFile == "" || filepath.Dir(app.IconFile) != wantDir {
 		t.Errorf("icon copy = %q", app.IconFile)
+	}
+	if !strings.Contains(string(data), "Icon="+app.IconFile+"\n") {
+		t.Errorf("launcher icon is not the absolute path:\n%s", data)
 	}
 
 	// Idempotent: a second pass moves nothing.
@@ -133,5 +137,44 @@ func TestEnsureLayoutRepairsDesktopShortcuts(t *testing.T) {
 	got := e.reg.ByID(app.ID)
 	if got == nil || !containsPath(got.DesktopFiles, right) {
 		t.Fatalf("record not updated: %+v", got)
+	}
+}
+
+func TestEnsureLayoutUpgradesIconToAbsolutePath(t *testing.T) {
+	e := newTestEnv(t)
+	app, err := e.installer().Install(e.writeSource("DemoApp-1.0.AppImage"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.IconFile == "" {
+		t.Fatal("expected a side-copy icon")
+	}
+
+	// Simulate launchers written by the old version: Icon=<id>.
+	oldEntries, err := desktop.WriteEntries(desktop.EntryParams{
+		ID: app.ID, Name: app.Name,
+		ExecPath: app.AppImage, WorkDir: app.Dir,
+		Categories: app.Categories,
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.DesktopFiles = oldEntries
+	if err := e.reg.Upsert(app); err != nil {
+		t.Fatal(err)
+	}
+
+	moved, err := EnsureLayout(e.cfg.InstallDir, e.reg)
+	if err != nil || len(moved) != 0 {
+		t.Fatalf("unexpected migration: moved=%+v err=%v", moved, err)
+	}
+	for _, p := range oldEntries {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "Icon="+app.IconFile+"\n") {
+			t.Errorf("%s was not upgraded to Icon=%s:\n%s", p, app.IconFile, data)
+		}
 	}
 }
